@@ -35,10 +35,28 @@ jobs:
       - name: Install dependencies
         run: pip install -r scripts/requirements.txt
 
+      # Garmin rotates its tokens as they refresh (~every 24h), so the secret
+      # alone goes stale and every run 401s. Carry the refreshed session from
+      # run to run through the cache instead. Keys are unique per run because
+      # cache entries are immutable; restore-keys picks the newest one.
+      - name: Restore refreshed Garmin session
+        uses: actions/cache/restore@v4
+        with:
+          path: .garmin_tokens
+          key: garmin-tokens-${{ github.run_id }}
+          restore-keys: garmin-tokens-
+
       - name: Fetch heart rate data
         env:
           GARMIN_TOKENS: ${{ secrets.GARMIN_TOKENS }}
         run: python3 scripts/fetch_garmin.py
+
+      - name: Save refreshed Garmin session
+        if: success()
+        uses: actions/cache/save@v4
+        with:
+          path: .garmin_tokens
+          key: garmin-tokens-${{ github.run_id }}
 
       - name: Commit updated pulse.json
         run: |

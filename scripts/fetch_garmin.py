@@ -13,6 +13,7 @@ unattended.
 """
 
 import base64
+import hashlib
 import io
 import json
 import os
@@ -39,9 +40,20 @@ OUTPUT_PATH = ROOT / "public" / "pulse.json"
 
 
 def restore_tokens_from_env():
-    """In CI, GARMIN_TOKENS holds the .garmin_tokens/ folder as base64 tar.gz."""
+    """In CI, GARMIN_TOKENS holds the .garmin_tokens/ folder as base64 tar.gz.
+
+    The workflow also restores the newest session from the Actions cache, because
+    Garmin rotates tokens as they refresh and the secret goes stale. The cached
+    copy wins -- unless the secret itself changed since the cache was written
+    (you re-authenticated), in which case the fresh secret wins.
+    """
     blob = os.environ.get("GARMIN_TOKENS", "").strip()
     if not blob:
+        return
+    marker = TOKENS_DIR / ".secret_sha256"
+    secret_sha = hashlib.sha256(blob.encode()).hexdigest()
+    if marker.exists() and marker.read_text().strip() == secret_sha:
+        print("Using refreshed session restored from the Actions cache.")
         return
     raw = base64.b64decode(blob)
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
@@ -49,6 +61,8 @@ def restore_tokens_from_env():
         # repo root. Extracting into TOKENS_DIR would nest it one level deeper
         # (.garmin_tokens/.garmin_tokens/) and the login would find no session.
         tar.extractall(ROOT, filter="data")
+    marker.write_text(secret_sha)
+    print("Using session from the GARMIN_TOKENS secret.")
 
 
 def get_client() -> Garmin:
